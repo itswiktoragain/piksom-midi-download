@@ -1,0 +1,52 @@
+name: Build Piksom Mobile ms11 APK
+on:
+  push:
+    branches: [code]
+    paths:
+      - 'ms11/**'
+      - '.github/workflows/build-ms11.yml'
+  workflow_dispatch:
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the code branch
+        uses: actions/checkout@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install piano SoundFont when available
+        run: |
+          mkdir -p ms11/app/src/main/assets
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq timgm6mb-soundfont || true
+          SOUNDFONT="$(find /usr/share/sounds/ /usr/share/ -iname '*timgm*sf2' -type f 2>/dev/null | head -n1)"
+          if [ -n "$SOUNDFONT" ]; then
+            cp "$SOUNDFONT" ms11/app/src/main/assets/TimGM6mb.sf2
+            echo "Bundled sampled piano SoundFont: $SOUNDFONT"
+          else
+            echo "SoundFont unavailable; mobile player has multi-harmonic fallback"
+          fi
+      - name: Assemble Android debug APK
+        run: gradle -p ms11 --no-daemon --stacktrace :app:assembleDebug
+      - name: Rename APK
+        run: cp ms11/app/build/outputs/apk/debug/app-debug.apk Piksom-ms11.apk
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Piksom-ms11-APK
+          path: Piksom-ms11.apk
+          if-no-files-found: error
+          compression-level: 0
