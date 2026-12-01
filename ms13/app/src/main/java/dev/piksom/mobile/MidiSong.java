@@ -17,7 +17,8 @@ final class MidiSong implements Closeable {
     static final int BLOCK=256;
     private static final long MAX_MIDI_BYTES=700_000_000L;
     private static final int MAX_NOTES=25_000_000;
-    private NoteStore notes;
+    private NoteStore notes,visual;
+    private long[] visualPrefixMaxEnd=new long[0];
     int count,trackCount,division=480;
     long duration;
     long[] prefixMaxEnd=new long[0];
@@ -33,6 +34,12 @@ final class MidiSong implements Closeable {
     long end(int i){return notes.end(i);}
     int data(int i){return notes.data(i);}
     int track(int i){return notes.track(i);}
+    int visualCount(){return visual==null?count:visual.count;}
+    long visualStart(int i){return visual==null?start(i):visual.start(i);}
+    long visualEnd(int i){return visual==null?end(i):visual.end(i);}
+    int visualData(int i){return visual==null?data(i):visual.data(i);}
+    int visualTrack(int i){return visual==null?track(i):visual.track(i);}
+    int visualMultiplicity(int i){return visual==null?1:visual.previous(i);}
 
     private MidiSong(File dir){cacheDir=dir;}
 
@@ -71,6 +78,7 @@ final class MidiSong implements Closeable {
         int data(int i){return chunk(i).getInt(offset(i)+16);}
         int track(int i){return chunk(i).getShort(offset(i)+20)&65535;}
         int previous(int i){return chunk(i).getInt(offset(i)+24);}
+        void previous(int i,int n){chunk(i).putInt(offset(i)+24,n);}
         void end(int i,long val){chunk(i).putLong(offset(i)+8,val);}
         void times(int i,long on,long off){
             MappedByteBuffer b=chunk(i);int p=offset(i);
@@ -248,6 +256,7 @@ final class MidiSong implements Closeable {
                 }
                 song.notes=store; song.count=store.count;
                 song.buildIndex();
+                song.buildVisualIndex();
                 return song;
             }
         }finally{
@@ -288,6 +297,82 @@ final class MidiSong implements Closeable {
             if(i%BLOCK==BLOCK-1||i==count-1)prefixMaxEnd[i/BLOCK]=high;
         }
     }
+    /** Exact source note count is unchanged; duplicates contribute multiplicity. */
+    private static long hash(long x){
+        x^=x>>>33;x*=0xff51afd7ed558ccdL;
+        x^=x>>>33;x*=0xc4ceb9fe1a85ec53L;
+        return x^(x>>>33);
+    }
+    private void buildVisualIndex(){
+        if(count<100000)return;
+        NoteStore batches=null;
+        try{
+            batches=new NoteStore(cacheDir);
+            final int capacity=1<<15,mask=capacity-1;
+            int[] stamps=new int[capacity],indices=new int[capacity];
+            int epoch=1,used=0;
+            long previousOn=Long.MIN_VALUE;
+            for(int i=0;i<count;i++){
+                long on=notes.start(i),off=notes.end(i);
+                int meta=notes.data(i),tr=notes.track(i);
+                if(on!=previousOn){
+                    previousOn=on;epoch++;used=0;
+                    if(epoch==Integer.MAX_VALUE){Arrays.fill(stamps,0);epoch=1;}
+                }
+                if(used>=capacity/2){epoch++;used=0;}
+                long signature=hash(off ^ ((long)meta<<11) ^ ((long)tr<<43));
+                int pos=(int)signature&mask,found=-1;
+                while(stamps[pos]==epoch){
+                    int j=indices[pos];
+                    if(batches.end(j)==off && batches.data(j)==meta && batches.track(j)==tr){
+                        found=j;break;
+                    }
+                    pos=(pos+1)&mask;
+                }
+                if(found>=0)batches.previous(found,batches.previous(found)+1);
+                else{
+                    int j=batches.append(on,off,meta,tr,1);
+                    stamps[pos]=epoch;indices[pos]=j;used++;
+                }
+            }
+            // Avoid retaining a second mapped project when duplicates are scarce.
+            if(batches.count>=count*.95){
+                batches.close();batches=null;return;
+            }
+            visual=batches;batches=null;
+            int n=(visual.count+BLOCK-1)/BLOCK;
+            visualPrefixMaxEnd=new long[n];
+            long farthest=0;
+            for(int i=0;i<visual.count;i++){
+                farthest=Math.max(farthest,visual.end(i));
+                if(i%BLOCK==BLOCK-1||i==visual.count-1)
+                    visualPrefixMaxEnd[i/BLOCK]=farthest;
+            }
+        }catch(IOException failure){
+            System.err.println("Piksom: visual batching unavailable, using complete original MIDI: "+failure);
+        }finally{
+            if(batches!=null)try{batches.close();}catch(IOException ignored){}
+        }
+    }
+    int visualStartIndex(long now){
+        if(visual==null)return startIndex(now);
+        int a=0,b=visualPrefixMaxEnd.length;
+        while(a<b){
+            int m=(a+b)>>>1;
+            if(visualPrefixMaxEnd[m]<now)a=m+1;else b=m;
+        }
+        return Math.min(visual.count,a*BLOCK);
+    }
+    int visualLastStartIndex(long us){
+        if(visual==null)return lastStartIndex(us);
+        int l=0,r=visual.count;
+        while(l<r){
+            int m=(l+r)>>>1;
+            if(visual.start(m)<=us)l=m+1;else r=m;
+        }
+        return l;
+    }
+
     int startIndex(long now){
         int a=0,b=prefixMaxEnd.length;
         while(a<b){
@@ -305,6 +390,7 @@ final class MidiSong implements Closeable {
         return l;
     }
     @Override public void close(){
+        if(visual!=null){try{visual.close();}catch(IOException ignored){}visual=null;}
         if(notes!=null){try{notes.close();}catch(IOException ignored){}notes=null;}
     }
 }
