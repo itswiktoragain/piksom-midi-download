@@ -56,26 +56,44 @@ public final class MainActivity extends Activity {
     GradientDrawable rounded(int color,float radius){
         GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(this,radius));return d;
     }
+    // Load the native UI before decoding a large SoundFont. Decoding at launch
+    // caused avoidable memory pressure on devices with smaller Java heaps.
+    private volatile boolean loadingSoundbank=false;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
-        getWindow().setStatusBarColor(0xFF10141E);getWindow().setNavigationBarColor(0xFF10141E);
+        getWindow().setStatusBarColor(0xFF10141E);
+        getWindow().setNavigationBarColor(0xFF10141E);
         audio=new MidiAudio(null);
         render();
         handler.post(updater);
+    }
+    private void ensureSoundbank(){
+        if(soundbank!=null || loadingSoundbank || isFinishing() || isDestroyed())return;
+        loadingSoundbank=true;
         new Thread(()->{
             try{
                 SampleBank bank=SampleBank.bundled(getAssets());
                 runOnUiThread(()->{
+                    loadingSoundbank=false;
+                    if(isFinishing() || isDestroyed())return;
                     soundbank=bank;
-                    if(audio!=null && !audio.playing){
-                        audio.close();audio=new MidiAudio(soundbank);
-                        configureAudio();
-                        if(song!=null)audio.load(song);
-                        if(roll!=null)roll.connect(song,audio);
-                    }
+                    MidiAudio old=audio;
+                    if(old==null)return;
+                    boolean wasPlaying=old.playing;
+                    long at=old.positionUs;
+                    old.pause();
+                    old.close();
+                    MidiAudio next=new MidiAudio(bank);
+                    audio=next;
+                    configureAudio();
+                    if(song!=null){next.load(song);next.seek(at);if(wasPlaying)next.play();}
+                    if(roll!=null)roll.connect(song,next);
                 });
-            }catch(Exception ex){runOnUiThread(()->Toast.makeText(this,"Using Piksom synthesized fallback",Toast.LENGTH_SHORT).show());}
-        },"Piksom soundbank loader").start();
+            }catch(Throwable failure){
+                android.util.Log.e("Piksom","Sampled synth unavailable: falling back to Piksom synthesis",failure);
+                runOnUiThread(()->loadingSoundbank=false);
+            }
+        },"Piksom SoundFont decoder").start();
     }
     private void configureAudio(){
         if(audio==null)return;
@@ -168,6 +186,7 @@ public final class MainActivity extends Activity {
                     details.setText(song.count+" notes · "+song.trackCount+" tracks");
                     timeline.setProgress(0);clock.setText("00:00 / "+format(song.duration));
                     Toast.makeText(this,"Loaded "+song.count+" notes",Toast.LENGTH_SHORT).show();
+                    ensureSoundbank();
                 });
             }catch(Exception e){runOnUiThread(()->error("MIDI import",e));}
         },"Piksom MIDI loader").start();
