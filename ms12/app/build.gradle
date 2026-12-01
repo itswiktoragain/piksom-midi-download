@@ -7,8 +7,8 @@ android {
         applicationId 'dev.piksom.mobile'
         minSdk 26
         targetSdk 32
-        versionCode 11
-        versionName 'ms11'
+        versionCode 12
+        versionName 'ms12'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
