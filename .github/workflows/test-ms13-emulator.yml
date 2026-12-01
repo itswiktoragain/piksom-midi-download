@@ -1,0 +1,58 @@
+name: Piksom ms13 Android launch smoke test
+on:
+  push:
+    branches: [code]
+    paths:
+      - '.github/workflows/test-ms13-emulator.yml'
+  workflow_dispatch:
+jobs:
+  emulator-launch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANDROID_I_WANT_MY_TCG: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Compile APK
+        run: gradle -p ms13 --no-daemon :app:assembleDebug
+      - name: Android emulator launch and screenshot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 28
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 1536M
+          disable-animations: true
+          emulator-boot-timeout: 720
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r ms13/app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
+            adb shell am start -n dev.piksom.mobile/.MainActivity
+            sleep 7
+            adb exec-out screencap -p > ms13-screen.png
+            adb logcat -d -b crash > ms13-crash.log || true
+            cat ms13-crash.log
+            test -n "$(adb shell pidof dev.piksom.mobile)"
+            if grep -q 'FATAL EXCEPTION' ms13-crash.log; then exit 1; fi
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Piksom-ms13-Launch-Diagnostics
+          path: |
+            ms13-screen.png
+            ms13-crash.log
+          if-no-files-found: ignore
