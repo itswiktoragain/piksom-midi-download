@@ -118,13 +118,13 @@ final class RollView extends View {
                          (int)(((color>>>8)&255)*factor),
                          (int)((color&255)*factor));
     }
-    private void accumulate(int key,int y0,int y1,int rgb){
+    private void accumulate(int key,int y0,int y1,int rgb,int amount){
         int a=key*stride+y0,b=key*stride+y1;
-        deltaCount[a]++;deltaCount[b]--;
+        deltaCount[a]+=amount;deltaCount[b]-=amount;
         int r=(rgb>>>16)&255,g=(rgb>>>8)&255,blue=rgb&255;
-        deltaR[a]+=r;deltaR[b]-=r;
-        deltaG[a]+=g;deltaG[b]-=g;
-        deltaB[a]+=blue;deltaB[b]-=blue;
+        deltaR[a]+=(long)r*amount;deltaR[b]-=(long)r*amount;
+        deltaG[a]+=(long)g*amount;deltaG[b]-=(long)g*amount;
+        deltaB[a]+=(long)blue*amount;deltaB[b]-=(long)blue*amount;
     }
     /** Compute the exact screen projection of every visible MIDI note. */
     private void accumulateNotes(int height){
@@ -135,13 +135,13 @@ final class RollView extends View {
         if(s==null||audio==null)return;
         long now=audio.positionUs;
         long fall=Math.max(1,(long)(fallSeconds*1_000_000L));
-        int first=s.startIndex(now),last=s.lastStartIndex(now+fall);
+        int first=s.visualStartIndex(now),last=s.visualLastStartIndex(now+fall);
         for(int i=first;i<last;i++){
-            long start=s.start(i),end=s.end(i);
+            long start=s.visualStart(i),end=s.visualEnd(i);
             if(end<=now)continue;
-            int data=s.data(i),key=MidiSong.key(data);
+            int data=s.visualData(i),key=MidiSong.key(data);
             if(key<low||key>high)continue;
-            int group=velocityColors?MidiSong.velocity(data)>>>3:s.track(i)%16;
+            int group=velocityColors?MidiSong.velocity(data)>>>3:s.visualTrack(i)%16;
             int base=COLORS[group&15];
             if(start<=now&&end>now&&start>=lastPress[key]){
                 lastPress[key]=start;pressed[key]=base;
@@ -154,7 +154,7 @@ final class RollView extends View {
             if(bottom<0)bottom=0;if(bottom>height)bottom=height;
             if(bottom<=top)bottom=Math.min(height,top+1);
             if(bottom<=top)continue;
-            accumulate(key,top,bottom,color);
+            accumulate(key,top,bottom,color,s.visualMultiplicity(i));
         }
     }
     /** O(128 * visible screen height) regardless of Black MIDI overlap density. */
