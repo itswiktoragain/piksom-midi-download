@@ -40,10 +40,16 @@ jobs:
           script: |
             adb install -r ms13/app/build/outputs/apk/debug/app-debug.apk
             adb logcat -c
-            adb shell am start -n dev.piksom.mobile/.MainActivity
-            sleep 7
+            adb shell am start -W -n dev.piksom.mobile/.MainActivity
+            sleep 35
             adb exec-out screencap -p > ms13-screen.png
+            adb shell dumpsys activity activities > ms13-window.txt || true
+            adb shell dumpsys window windows >> ms13-window.txt || true
+            adb shell uiautomator dump /sdcard/piksom-ui.xml || true
+            adb shell cat /sdcard/piksom-ui.xml > ms13-ui.xml || true
             adb logcat -d -b crash > ms13-crash.log || true
+            adb logcat -d -v brief -s ActivityTaskManager AndroidRuntime Piksom PiksomAudio > ms13-events.log || true
+            grep -Ei 'ResumedActivity|mCurrentFocus|dev.piksom.mobile' ms13-window.txt | tail -n 40 || true
             cat ms13-crash.log
             test -n "$(adb shell pidof dev.piksom.mobile)"
             if grep -q 'FATAL EXCEPTION' ms13-crash.log; then exit 1; fi
@@ -55,4 +61,7 @@ jobs:
           path: |
             ms13-screen.png
             ms13-crash.log
+            ms13-events.log
+            ms13-window.txt
+            ms13-ui.xml
           if-no-files-found: ignore
