@@ -1,22 +1,30 @@
-# Piksom Mobile — ms11
-Native Java Android app for Scarlet Build 11. This is an original mobile player UI and MIDI engine; it does not wrap the desktop JAR in a browser.
+# Piksom Mobile — ms12
 
-## Features
-- Open Standard MIDI Files (.mid, .midi) with the Android system file picker.
-- Falling-note piano roll, accurately positioned white and black keys, track colors, darkened short notes, and held-key colors.
-- Optional perspective ("3D") view with yaw / pitch / depth controls.
-- Piksom sample-based sound engine using a bundled General MIDI SoundFont on CI builds, with a polyphonic synthesized fallback.
-- Velocity exclusion applies to audio but all notes stay visualized; playback speed, volume, falling time, pitch ranges, polyphony, seek, touch-friendly controls.
-- Press-and-hold Pause: one-second grace period, ring progress and square icon from second 1, auto stop/rewind at three seconds.
-- Light and dark palettes, PNG frame export, WAV audio export.
-- **Not yet at feature parity with desktop:** full audio-synced MP4 export, the Java Gervill engine (not available as an Android API), and proven Tau performance. The UI retains visual notes instead of skipping them.
+Mobile Scarlet Build 12. Native Java Android player, independently versioned from desktop `ds12` and the previous mobile `ms11`.
+
+## Crash hardening
+- Native UI starts first. Large SoundFont parsing runs only after a MIDI file has loaded, off the UI thread, not during Activity creation.
+- The SoundFont loader falls back safely to synthesized audio on errors and preserves playback position if the sampled engine becomes available later.
+- The piano roll uses Android's default layer handling instead of forcing a separate full-screen hardware layer, reducing GPU memory pressure on mobile devices.
+
+## Existing player features
+- Open MIDI files, piano-roll and accurately aligned keys; all visualized notes contribute.
+- Darkened short notes, note-colored pressed keys, 88/128 pitch ranges.
+- Piksom sampled synthesizer (TimGM6mb SoundFont bundled by CI) with multi-harmonic fallback.
+- Touch playback and hold-to-stop, velocity exclusion for audio, speed, volume, voice limits.
+- Optional perspective view, PNG frame and WAV export.
+
+## Current limitations
+- No MP4 export or Gervill Java Sound engine on Android. The perspective view is not yet a full orbiting legacy 3D geometry renderer; that still needs separate work.
+- Device-specific crash reproduction requires logcat from the affected device if emulator launch passes.
 
 ## Build
-Run Gradle on a machine with Android SDK 35 and JDK 17:
-```sh
-cd ms11
-gradle :app:assembleDebug
-```
-The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. It is automatically signed with Android's debug key and can be installed after enabling installs from the chosen source.
+Requirements: JDK 17, Android SDK 35 and Gradle 8.9.
 
-GitHub Actions' `build-ms11.yml` also builds the APK. Version folders are never overwritten. The download-page branch is not modified.
+```bash
+gradle -p ms12 --no-daemon :app:assembleDebug
+```
+
+Output: `ms12/app/build/outputs/apk/debug/app-debug.apk` (automatically signed debug APK). On the `code` branch, GitHub Actions' `build-ms12.yml` workflow produces `Piksom-ms12.apk` and archives it as a downloadable artifact.
+
+Version names always use `m` (mobile), `s` (Scarlet), and the whole-number build count.
