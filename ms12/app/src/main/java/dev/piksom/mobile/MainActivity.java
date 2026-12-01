@@ -135,7 +135,7 @@ public final class MainActivity extends Activity {
         });
         footer.addView(timeline,new LinearLayout.LayoutParams(-1,dp(this,35)));
         LinearLayout transport=new LinearLayout(this);transport.setOrientation(LinearLayout.HORIZONTAL);transport.setGravity(Gravity.CENTER_VERTICAL);
-        details=new TextView(this);details.setText(song==null?"Piksom Mobile · ms11":song.count+" notes · "+song.trackCount+" tracks");
+        details=new TextView(this);details.setText(song==null?"Piksom Mobile · ms12":song.count+" notes · "+song.trackCount+" tracks");
         details.setTextColor(muted());details.setTextSize(11);details.setMaxLines(1);
         transport.addView(details,new LinearLayout.LayoutParams(0,dp(this,48),1f));
         playButton=new PlayButton(this);
