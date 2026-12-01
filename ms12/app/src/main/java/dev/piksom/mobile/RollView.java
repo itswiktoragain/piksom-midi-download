@@ -40,7 +40,7 @@ final class RollView extends View {
     float keyHeight=116;
     int whiteCount,minKey,maxKey;
     float whiteWidth;
-    RollView(Context context){super(context);setLayerType(View.LAYER_TYPE_HARDWARE,null);}
+    RollView(Context context){super(context);/* Use default GPU compositing: forced full-screen hardware layers crashed or exhausted memory on some Android GPU drivers. */}
     void connect(MidiSong s,MidiAudio a){song=s;audio=a;invalidate();}
     void options(boolean darkMode,boolean view3d,boolean all,boolean vel,double fall,
                  float cameraYaw,float cameraPitch,float cameraDepth,float cameraZoom){
