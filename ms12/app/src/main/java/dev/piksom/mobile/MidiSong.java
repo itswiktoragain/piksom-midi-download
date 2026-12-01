@@ -47,11 +47,17 @@ final class MidiSong {
         if(b.position()>=limit)throw new EOFException("Unexpected end of MIDI track");
         return b.get()&255;
     }
+    /** Reuse the read buffer directly: toByteArray() would duplicate an entire Black MIDI in the Android heap. */
+    private static final class SourceBuffer extends ByteArrayOutputStream {
+        SourceBuffer(){super(1024*1024);}
+        byte[] backing(){return buf;}
+        int length(){return count;}
+    }
     static MidiSong read(InputStream input,String filename)throws IOException{
-        ByteArrayOutputStream output=new ByteArrayOutputStream();
+        SourceBuffer output=new SourceBuffer();
         byte[] buf=new byte[65536];int r;
         while((r=input.read(buf))!=-1){output.write(buf,0,r);if(output.size()>350_000_000)throw new IOException("MIDI file exceeds 350 MB");}
-        ByteBuffer b=ByteBuffer.wrap(output.toByteArray()).order(ByteOrder.BIG_ENDIAN);
+        ByteBuffer b=ByteBuffer.wrap(output.backing(),0,output.length()).order(ByteOrder.BIG_ENDIAN);
         if(b.remaining()<14 || b.getInt()!=0x4d546864)throw new IOException("Not a Standard MIDI File (MThd)");
         int headerLength=b.getInt();
         if(headerLength<6 || b.remaining()<headerLength)throw new IOException("Invalid MIDI header");
