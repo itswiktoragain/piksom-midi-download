@@ -15,8 +15,8 @@ final class MidiAudio {
         int age=0;
         boolean releasing=false;
         Voice(MidiSong song,int index,SampleBank bank,SampleBank.Region r){
-            key=MidiSong.key(song.data[index]);channel=MidiSong.channel(song.data[index]);end=song.end[index];
-            int vel=MidiSong.velocity(song.data[index]);
+            key=MidiSong.key(song.data(index));channel=MidiSong.channel(song.data(index));end=song.end(index);
+            int vel=MidiSong.velocity(song.data(index));
             region=r;sample=bank==null?null:bank.samples[r.sample];
             int root=sample==null?60:(r.root>=0?r.root:sample.root);
             step=sample==null?2*Math.PI*440.*Math.pow(2.,(key-69)/12.)/RATE:
@@ -28,9 +28,9 @@ final class MidiAudio {
             double releaseSec=r==null?.25:Math.max(.045,Math.min(2.,r.release));
             releaseStep=Math.exp(Math.log(.00001)/(RATE*releaseSec));
         }
-        Voice(MidiSong song,int i){key=MidiSong.key(song.data[i]);channel=MidiSong.channel(song.data[i]);
-            end=song.end[i];step=2*Math.PI*440.*Math.pow(2.,(key-69)/12.)/RATE;
-            int vel=MidiSong.velocity(song.data[i]);volume=.36*Math.pow(vel/127.,1.7);
+        Voice(MidiSong song,int i){key=MidiSong.key(song.data(i));channel=MidiSong.channel(song.data(i));
+            end=song.end(i);step=2*Math.PI*440.*Math.pow(2.,(key-69)/12.)/RATE;
+            int vel=MidiSong.velocity(song.data(i));volume=.36*Math.pow(vel/127.,1.7);
             left=right=.7071;releaseStep=Math.exp(Math.log(.00001)/(.25*RATE));
         }
     }
@@ -89,7 +89,10 @@ final class MidiAudio {
                     output.write(block,0,frames*2,AudioTrack.WRITE_BLOCKING);
                     if(!active){playing=false;output.pause();}
                 }
-            }catch(Exception ignored){} finally {
+            }catch(Exception failure){
+                android.util.Log.e("PiksomAudio","AudioTrack playback failed",failure);
+                playing=false;
+            } finally {
                 if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();output=null;}
             }
         },"Piksom audio");
@@ -97,9 +100,9 @@ final class MidiAudio {
     }
     void close(){alive=false;playing=false;Thread t=thread;if(t!=null)t.interrupt();}
     private void note(MidiSong s,int i){
-        if(MidiSong.velocity(s.data[i])<minVelocity)return;
-        int ch=MidiSong.channel(s.data[i]),key=MidiSong.key(s.data[i]),vel=MidiSong.velocity(s.data[i]);
-        int prog=MidiSong.program(s.data[i]);
+        if(MidiSong.velocity(s.data(i))<minVelocity)return;
+        int ch=MidiSong.channel(s.data(i)),key=MidiSong.key(s.data(i)),vel=MidiSong.velocity(s.data(i));
+        int prog=MidiSong.program(s.data(i));
         if(bank!=null){
             for(SampleBank.Region r:bank.regions(prog,ch)){
                 if(key<r.lo||key>r.hi||vel<r.velLo||vel>r.velHi)continue;
@@ -111,6 +114,47 @@ final class MidiAudio {
             voices.add(new Voice(s,i));
         }
     }
+    private final int[] rankIndex=new int[2048];
+    private final int[] rankScore=new int[2048];
+    /**
+     * Audio voice stealing for dense simultaneous notes. The renderer never
+     * discards notes; the synth deliberately plays at most maxVoices.
+     */
+    private void scheduleNotes(MidiSong s,int start,int finish,long at){
+        int cap=Math.max(8,Math.min(rankIndex.length,maxVoices));
+        if(finish-start<=cap) {
+            for(int i=start;i<finish;i++)if(s.end(i)>at)note(s,i);
+            return;
+        }
+        int count=0;
+        for(int i=start;i<finish;i++){
+            int data=s.data(i),velocity=MidiSong.velocity(data);
+            if(velocity<minVelocity || s.end(i)<=at)continue;
+            int duration=(int)Math.min(4095L,(s.end(i)-s.start(i))/10000);
+            int score=velocity*4096+duration;
+            if(count<cap){
+                int j=count++;rankIndex[j]=i;rankScore[j]=score;
+                while(j>0){
+                    int p=(j-1)/2;if(rankScore[p]<=rankScore[j])break;
+                    swapRank(j,p);j=p;
+                }
+            }else if(score>rankScore[0]){
+                rankIndex[0]=i;rankScore[0]=score;
+                int j=0;
+                while(true){
+                    int l=j*2+1;if(l>=count)break;
+                    int r=l+1,m=(r<count&&rankScore[r]<rankScore[l])?r:l;
+                    if(rankScore[j]<=rankScore[m])break;
+                    swapRank(j,m);j=m;
+                }
+            }
+        }
+        for(int j=0;j<count;j++)note(s,rankIndex[j]);
+    }
+    private void swapRank(int a,int b){
+        int x=rankIndex[a];rankIndex[a]=rankIndex[b];rankIndex[b]=x;
+        x=rankScore[a];rankScore[a]=rankScore[b];rankScore[b]=x;
+    }
     /** Returns true while song still has events or active voices. */
     synchronized boolean render(short[] out,int frames){
         Arrays.fill(out,(short)0);MidiSong s=song;if(s==null)return false;
@@ -118,7 +162,14 @@ final class MidiAudio {
         double inc=1_000_000. * speed/RATE;
         for(int f=0;f<frames;f++){
             long time=(long)clock;
-            while(nextIndex<s.count && s.start[nextIndex]<=time)note(s,nextIndex++);
+            // Rank simultaneous MIDI events without constructing a million transient
+            // synth voices. Polyphony is bounded by the user's voice limit; *all*
+            // notes remain in the visualizer and on-disk project.
+            int until=s.lastStartIndex(time);
+            if(until>nextIndex) {
+                scheduleNotes(s,nextIndex,until,time);
+                nextIndex=until;
+            }
             double l=0,r=0;
             for(int i=voices.size()-1;i>=0;i--){
                 Voice v=voices.get(i);
