@@ -24,7 +24,9 @@ public final class MainActivity extends Activity {
     SampleBank soundbank;
     MidiSong song;
     SeekBar timeline;
-    TextView clock,details;
+    TextView clock,details,fileLabel,viewLabel,speedLabel;
+    ProgressBar loadingSpinner;
+    volatile boolean loadingMidi=false;
     PlayButton playButton;
     boolean dark=true,threeD=false,allKeys=false,velColors=false,sliderBusy=false;
     float fall=5,yaw=.10f,pitch=.35f,depth=.28f,zoom=1;
@@ -104,47 +106,153 @@ public final class MainActivity extends Activity {
         if(roll!=null)roll.options(dark,threeD,allKeys,velColors,fall,yaw,pitch,depth,zoom);
     }
     private void render(){
-        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(bg());
+        getWindow().setStatusBarColor(dark?0xff0c1017:0xffe6e9ee);
+        getWindow().setNavigationBarColor(dark?0xff0c1017:0xffe6e9ee);
+        getWindow().getDecorView().setSystemUiVisibility(
+            dark?0:(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
+        root=new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(bg());
         setContentView(root);
-        toolbar=new LinearLayout(this);toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(this,10),dp(this,4),dp(this,10),dp(this,4));
-        toolbar.setBackgroundColor(panel());
+
+        // Circular, vector-drawn native controls; no giant header or browser UI.
+        toolbar=new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(this,12),dp(this,4),dp(this,12),dp(this,4));
+        toolbar.setBackgroundColor(bg());
         IconButton open=new IconButton(this,IconButton.FOLDER,()->pickMidi());
-        toolbar.addView(open,new LinearLayout.LayoutParams(dp(this,44),dp(this,44)));
-        View space=new View(this);toolbar.addView(space,new LinearLayout.LayoutParams(0,1,1f));
+        toolbar.addView(open,new LinearLayout.LayoutParams(dp(this,46),dp(this,46)));
+        LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(dp(this,8),1);
+        loadingSpinner=new ProgressBar(this,null,android.R.attr.progressBarStyleSmall);
+        loadingSpinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(SCARLET));
+        loadingSpinner.setVisibility(loadingMidi?View.VISIBLE:View.GONE);
+        LinearLayout.LayoutParams spinnerLayout=new LinearLayout.LayoutParams(dp(this,26),dp(this,26));
+        spinnerLayout.leftMargin=dp(this,12);
+        toolbar.addView(loadingSpinner,spinnerLayout);
+        View space=new View(this);
+        toolbar.addView(space,new LinearLayout.LayoutParams(0,1,1f));
+        IconButton zoomButton=new IconButton(this,IconButton.ZOOM,()->{
+            if(roll==null)return;
+            if(roll.isFit())roll.resetZoom();else roll.fitRange();
+        });
+        toolbar.addView(zoomButton,new LinearLayout.LayoutParams(dp(this,46),dp(this,46)));
+        IconButton viewButton=new IconButton(this,IconButton.VIEW3D,()->{
+            threeD=!threeD;
+            configureRoll();
+            if(viewLabel!=null)viewLabel.setText(threeD?"3D VIEW":"2D VIEW");
+        });
+        LinearLayout.LayoutParams actionGap=new LinearLayout.LayoutParams(dp(this,46),dp(this,46));
+        actionGap.leftMargin=dp(this,6);
+        toolbar.addView(viewButton,actionGap);
         IconButton export=new IconButton(this,IconButton.EXPORT,()->exportOptions());
-        toolbar.addView(export,new LinearLayout.LayoutParams(dp(this,44),dp(this,44)));
+        LinearLayout.LayoutParams exportGap=new LinearLayout.LayoutParams(dp(this,46),dp(this,46));
+        exportGap.leftMargin=dp(this,6);
+        toolbar.addView(export,exportGap);
         IconButton settings=new IconButton(this,IconButton.GEAR,()->settings());
-        LinearLayout.LayoutParams sparams=new LinearLayout.LayoutParams(dp(this,44),dp(this,44));sparams.leftMargin=dp(this,8);
-        toolbar.addView(settings,sparams);
-        root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(this,54)));
-        roll=new RollView(this);roll.connect(song,audio);configureRoll();
+        LinearLayout.LayoutParams settingsGap=new LinearLayout.LayoutParams(dp(this,46),dp(this,46));
+        settingsGap.leftMargin=dp(this,6);
+        toolbar.addView(settings,settingsGap);
+        root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(this,60)));
+
+        roll=new RollView(this);
+        roll.connect(song,audio);
+        configureRoll();
+        roll.setBackground(rounded(dark?0xff0a1018:0xfff1f3f6,14));
+        roll.setClipToOutline(true);
         LinearLayout.LayoutParams screen=new LinearLayout.LayoutParams(-1,0,1f);
-        screen.setMargins(dp(this,6),dp(this,6),dp(this,6),dp(this,2));root.addView(roll,screen);
-        footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(this,12),dp(this,6),dp(this,12),dp(this,10));
-        footer.setBackgroundColor(panel());root.addView(footer,new LinearLayout.LayoutParams(-1,dp(this,116)));
-        timeline=new SeekBar(this);timeline.setMax(10000);timeline.setProgressTintList(android.content.res.ColorStateList.valueOf(SCARLET));
+        screen.setMargins(dp(this,9),dp(this,3),dp(this,9),dp(this,9));
+        root.addView(roll,screen);
+
+        // Dedicated transport card, comfortably tappable in portrait mode.
+        footer=new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setPadding(dp(this,16),dp(this,10),dp(this,16),dp(this,12));
+        footer.setBackground(rounded(panel(),18));
+        footer.setElevation(dp(this,3));
+        LinearLayout.LayoutParams card=new LinearLayout.LayoutParams(-1,dp(this,170));
+        card.setMargins(dp(this,9),0,dp(this,9),dp(this,10));
+        root.addView(footer,card);
+
+        LinearLayout labels=new LinearLayout(this);
+        labels.setOrientation(LinearLayout.HORIZONTAL);
+        labels.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout names=new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        fileLabel=new TextView(this);
+        fileLabel.setText(song==null?"Piksom":song.name);
+        fileLabel.setTextSize(15);
+        fileLabel.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
+        fileLabel.setTextColor(fg());
+        fileLabel.setSingleLine(true);fileLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        names.addView(fileLabel,new LinearLayout.LayoutParams(-1,dp(this,22)));
+        details=new TextView(this);
+        details.setText(song==null?"Mobile Scarlet · ms13":String.format(java.util.Locale.US,"%,d notes  ·  %d tracks",song.count,song.trackCount));
+        details.setTextColor(muted());details.setTextSize(11);
+        names.addView(details,new LinearLayout.LayoutParams(-1,dp(this,20)));
+        labels.addView(names,new LinearLayout.LayoutParams(0,dp(this,43),1));
+        viewLabel=new TextView(this);
+        viewLabel.setText(threeD?"3D VIEW":"2D VIEW");
+        viewLabel.setTextSize(10);viewLabel.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
+        viewLabel.setTextColor(SCARLET);
+        viewLabel.setGravity(Gravity.CENTER);
+        viewLabel.setPadding(dp(this,10),0,dp(this,10),0);
+        viewLabel.setBackground(rounded(dark?0xff392631:0xffffe7ec,12));
+        labels.addView(viewLabel,new LinearLayout.LayoutParams(-2,dp(this,27)));
+        footer.addView(labels,new LinearLayout.LayoutParams(-1,dp(this,44)));
+
+        timeline=new SeekBar(this);
+        timeline.setMax(10000);
+        timeline.setProgressTintList(android.content.res.ColorStateList.valueOf(SCARLET));
         timeline.setThumbTintList(android.content.res.ColorStateList.valueOf(SCARLET));
-        timeline.setProgress(audio!=null&&song!=null?(int)(audio.positionUs*10000/Math.max(1,song.duration)):0);
+        timeline.setProgress(song!=null&&audio!=null?(int)(audio.positionUs*10000/Math.max(1,song.duration)):0);
         timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar s){sliderBusy=true;}
-            public void onStopTrackingTouch(SeekBar s){sliderBusy=false;if(audio!=null&&song!=null)audio.seek(song.duration*s.getProgress()/10000L);}
-            public void onProgressChanged(SeekBar s,int p,boolean fromUser){
-                if(fromUser&&song!=null&&clock!=null)clock.setText(format(song.duration*p/10000L)+" / "+format(song.duration));
+            public void onStopTrackingTouch(SeekBar s){
+                sliderBusy=false;
+                if(audio!=null&&song!=null)audio.seek(song.duration*s.getProgress()/10000L);
+            }
+            public void onProgressChanged(SeekBar s,int progress,boolean user){
+                if(user&&song!=null&&clock!=null)
+                    clock.setText(format(song.duration*progress/10000L)+" / "+format(song.duration));
             }
         });
-        footer.addView(timeline,new LinearLayout.LayoutParams(-1,dp(this,35)));
-        LinearLayout transport=new LinearLayout(this);transport.setOrientation(LinearLayout.HORIZONTAL);transport.setGravity(Gravity.CENTER_VERTICAL);
-        details=new TextView(this);details.setText(song==null?"Piksom Mobile · ms12":song.count+" notes · "+song.trackCount+" tracks");
-        details.setTextColor(muted());details.setTextSize(11);details.setMaxLines(1);
-        transport.addView(details,new LinearLayout.LayoutParams(0,dp(this,48),1f));
+        LinearLayout.LayoutParams seekParams=new LinearLayout.LayoutParams(-1,dp(this,36));
+        seekParams.topMargin=dp(this,1);
+        footer.addView(timeline,seekParams);
+
+        LinearLayout transport=new LinearLayout(this);
+        transport.setOrientation(LinearLayout.HORIZONTAL);
+        transport.setGravity(Gravity.CENTER_VERTICAL);
+        speedLabel=pill(String.format(java.util.Locale.US,"%.2f×",speed),()->{
+            double[] cycle={.5,1.0,1.25,1.5,2.0};
+            int next=0;
+            for(int i=0;i<cycle.length;i++)if(Math.abs(cycle[i]-speed)<.02){next=(i+1)%cycle.length;break;}
+            speed=cycle[next];configureAudio();
+            speedLabel.setText(String.format(java.util.Locale.US,"%.2f×",speed));
+        });
+        transport.addView(speedLabel,new LinearLayout.LayoutParams(0,dp(this,42),1f));
         playButton=new PlayButton(this);
-        transport.addView(playButton,new LinearLayout.LayoutParams(dp(this,58),dp(this,58)));
-        clock=new TextView(this);clock.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);clock.setTextSize(11);
-        clock.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));clock.setTextColor(fg());
+        LinearLayout.LayoutParams playParams=new LinearLayout.LayoutParams(dp(this,64),dp(this,64));
+        playParams.leftMargin=dp(this,8);playParams.rightMargin=dp(this,8);
+        transport.addView(playButton,playParams);
+        clock=new TextView(this);
         clock.setText(song==null?"00:00 / 00:00":format(audio.positionUs)+" / "+format(song.duration));
-        transport.addView(clock,new LinearLayout.LayoutParams(0,dp(this,48),1f));
-        footer.addView(transport,new LinearLayout.LayoutParams(-1,dp(this,58)));
+        clock.setTextColor(fg());clock.setTextSize(11);
+        clock.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+        clock.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
+        transport.addView(clock,new LinearLayout.LayoutParams(0,dp(this,42),1f));
+        footer.addView(transport,new LinearLayout.LayoutParams(-1,dp(this,65)));
+    }
+    private TextView pill(String value,Runnable action){
+        TextView t=new TextView(this);
+        t.setText(value);t.setTextColor(fg());
+        t.setTextSize(12);
+        t.setGravity(Gravity.CENTER);
+        t.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));
+        t.setBackground(rounded(dark?0xff2a3444:0xffe8ebf0,14));
+        t.setOnClickListener(v->action.run());
+        return t;
     }
     private void pickMidi(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -176,14 +284,21 @@ public final class MainActivity extends Activity {
             }
         }catch(Exception ignored){}
         final String name=filename;
-        Toast.makeText(this,"Reading "+filename,Toast.LENGTH_SHORT).show();
+        if(loadingMidi){Toast.makeText(this,"Already reading a MIDI",Toast.LENGTH_SHORT).show();return;}
+        loadingMidi=true;
+        if(loadingSpinner!=null)loadingSpinner.setVisibility(View.VISIBLE);
+        Toast.makeText(this,"Loading "+filename,Toast.LENGTH_SHORT).show();
         new Thread(()->{
             try(InputStream in=getContentResolver().openInputStream(uri)){
                 if(in==null)throw new IOException("Cannot read MIDI");
-                MidiSong loaded=MidiSong.read(in,name);
+                MidiSong loaded=MidiSong.read(in,name,getCacheDir());
                 runOnUiThread(()->{
-                    song=loaded;audio.load(song);configureAudio();roll.connect(song,audio);
-                    details.setText(song.count+" notes · "+song.trackCount+" tracks");
+                    MidiSong previous=song;
+                    song=loaded;
+                    audio.load(song);configureAudio();roll.connect(song,audio);
+                    if(previous!=null&&previous!=song)previous.close();
+                    if(fileLabel!=null)fileLabel.setText(name);
+                    if(details!=null)details.setText(String.format(java.util.Locale.US,"%,d notes  ·  %d tracks",song.count,song.trackCount));
                     timeline.setProgress(0);clock.setText("00:00 / "+format(song.duration));
                     Toast.makeText(this,"Loaded "+song.count+" notes",Toast.LENGTH_SHORT).show();
                     ensureSoundbank();
@@ -195,6 +310,10 @@ public final class MainActivity extends Activity {
                     .setMessage("Piksom ran out of available RAM while loading the MIDI. The app is still running; your previous project has been preserved.")
                     .setPositiveButton("OK",null).show());
             }catch(Exception e){runOnUiThread(()->error("MIDI import",e));}
+            finally{runOnUiThread(()->{
+                loadingMidi=false;
+                if(loadingSpinner!=null)loadingSpinner.setVisibility(View.GONE);
+            });}
         },"Piksom MIDI loader").start();
     }
     private void savePng(Uri uri){
@@ -231,7 +350,7 @@ public final class MainActivity extends Activity {
         },"Piksom WAV export").start();
     }
     private void error(String task,Exception ex){
-        new AlertDialog.Builder(this).setTitle(task+" failed").setMessage(String.valueOf(ex.getMessage())).setPositiveButton("OK",null).show();
+        new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(task+" failed").setMessage(String.valueOf(ex.getMessage())).setPositiveButton("OK",null).show();
     }
     private TextView section(LinearLayout list,String heading){
         TextView t=new TextView(this);t.setText(heading.toUpperCase(java.util.Locale.ROOT));t.setTextColor(SCARLET);
@@ -286,12 +405,17 @@ public final class MainActivity extends Activity {
         TextView info=new TextView(this);
         info.setText(soundbank==null?"Piksom Synth · multi-harmonic fallback":"Piksom Synth · sampled General MIDI SoundFont");
         info.setTextSize(12);info.setTextColor(muted());info.setPadding(0,dp(this,12),0,0);content.addView(info);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Piksom settings")
+        AlertDialog dialog=new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("Piksom settings")
             .setView(scroll).setPositiveButton("Done",(d,w)->{configureRoll();configureAudio();}).create();
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,(int)(getResources().getDisplayMetrics().heightPixels*.83f));
     }
-    @Override protected void onDestroy(){handler.removeCallbacks(updater);if(audio!=null)audio.close();super.onDestroy();}
+    @Override protected void onDestroy(){
+        handler.removeCallbacks(updater);
+        if(audio!=null)audio.close();
+        if(song!=null)song.close();
+        super.onDestroy();
+    }
 
     final class PlayButton extends View{
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -338,7 +462,7 @@ public final class MainActivity extends Activity {
         @Override public boolean performClick(){super.performClick();return true;}
     }
     final class IconButton extends View{
-        static final int FOLDER=0,GEAR=1,EXPORT=2;
+        static final int FOLDER=0,GEAR=1,EXPORT=2,ZOOM=3,VIEW3D=4;
         final int kind;final Runnable click;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         IconButton(Context c,int type,Runnable action){super(c);kind=type;click=action;setOnClickListener(v->action.run());}
         @Override protected void onDraw(Canvas c){
@@ -363,6 +487,22 @@ public final class MainActivity extends Activity {
                 folder.moveTo(cx-11*s,cy-6*s);folder.lineTo(cx-3*s,cy-6*s);
                 folder.lineTo(cx,cy-3*s);folder.lineTo(cx+11*s,cy-3*s);
                 folder.lineTo(cx+11*s,cy+8*s);folder.lineTo(cx-11*s,cy+8*s);folder.close();c.drawPath(folder,p);
+            }else if(kind==ZOOM){
+                c.drawRoundRect(cx-10*scale,cy-8*scale,cx+10*scale,cy+8*scale,2,2,p);
+                c.drawLine(cx-5*scale,cy,cx+5*scale,cy,p);
+                c.drawLine(cx,cy-5*scale,cx,cy+5*scale,p);
+            }else if(kind==VIEW3D){
+                Path cube=new Path();
+                cube.moveTo(cx,cy-11*scale);
+                cube.lineTo(cx+9*scale,cy-6*scale);
+                cube.lineTo(cx+9*scale,cy+6*scale);
+                cube.lineTo(cx,cy+11*scale);
+                cube.lineTo(cx-9*scale,cy+6*scale);
+                cube.lineTo(cx-9*scale,cy-6*scale);
+                cube.close();c.drawPath(cube,p);
+                c.drawLine(cx,cy, cx,cy+11*scale,p);
+                c.drawLine(cx,cy,cx+9*scale,cy-6*scale,p);
+                c.drawLine(cx,cy,cx-9*scale,cy-6*scale,p);
             }else{
                 c.drawRoundRect(cx-10*scale,cy+3*scale,cx+10*scale,cy+10*scale,2,2,p);
                 c.drawLine(cx,cy-10*scale,cx,cy+4*scale,p);
