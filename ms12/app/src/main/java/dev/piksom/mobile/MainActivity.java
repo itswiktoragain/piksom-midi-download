@@ -188,6 +188,12 @@ public final class MainActivity extends Activity {
                     Toast.makeText(this,"Loaded "+song.count+" notes",Toast.LENGTH_SHORT).show();
                     ensureSoundbank();
                 });
+            }catch(OutOfMemoryError oom){
+                android.util.Log.e("Piksom","MIDI import ran out of heap memory",oom);
+                System.gc();
+                runOnUiThread(()->new AlertDialog.Builder(this).setTitle("MIDI too large for this device")
+                    .setMessage("Piksom ran out of available RAM while loading the MIDI. The app is still running; your previous project has been preserved.")
+                    .setPositiveButton("OK",null).show());
             }catch(Exception e){runOnUiThread(()->error("MIDI import",e));}
         },"Piksom MIDI loader").start();
     }
