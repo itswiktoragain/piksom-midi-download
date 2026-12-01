@@ -19,8 +19,10 @@ jobs:
       - name: Compile MIDI parser and synthetic regression fixture
         run: |
           mkdir -p /tmp/piksom-classes
-          javac --release 17 -d /tmp/piksom-classes ms13/app/src/main/java/dev/piksom/mobile/MidiSong.java ms13/tests/dev/piksom/mobile/MidiStressTest.java
+          javac --release 17 -d /tmp/piksom-classes ms13/app/src/main/java/dev/piksom/mobile/MidiSong.java ms13/tests/dev/piksom/mobile/MidiStressTest.java ms13/tests/dev/piksom/mobile/VisualBatchTest.java
       - name: Load and sort 700,000 MIDI notes under 96 MB heap
         run: java -Xmx96m -cp /tmp/piksom-classes dev.piksom.mobile.MidiStressTest
       - name: Load and sort 6.28 million MIDI notes under 96 MB heap
         run: java -Xmx96m -cp /tmp/piksom-classes dev.piksom.mobile.MidiStressTest 3140000
+      - name: Verify identical notes preserve exact multiplicity
+        run: java -Xmx96m -cp /tmp/piksom-classes dev.piksom.mobile.VisualBatchTest
