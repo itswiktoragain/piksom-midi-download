@@ -1,0 +1,20 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'dev.piksom.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.piksom.mobile'
+        minSdk 26
+        targetSdk 32
+        versionCode 12
+        versionName 'ms12'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes {
+        release { minifyEnabled false }
+    }
+}
