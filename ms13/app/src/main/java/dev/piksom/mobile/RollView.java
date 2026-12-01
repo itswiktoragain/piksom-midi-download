@@ -248,13 +248,13 @@ final class RollView extends View {
         double elevation=.30+pitch*.85;
         double scale=Math.min(w*1.42,h*.98)*zoom;
         double cx=w*.50,cy=h*.81;
-        double worldWidth=spanWorld/(high-low+1.);
+
         bars.clear();
         // Fixed 72 slices: every note contributes before the visual 3D texture is downscaled.
         final int steps=Math.min(72,Math.max(24,floor/5));
         for(int key=low;key<=high;key++){
-            double x0=(key-low)*worldWidth-spanWorld*.5;
-            double x1=x0+worldWidth*.94;
+            double x0=spanWorld*(noteLeft[key]/(double)w-.5);
+            double x1=spanWorld*(noteRight[key]/(double)w-.5);
             int row=key*floor;
             int currentColor=0,fromStep=-1;
             for(int step=0;step<=steps;step++){
@@ -289,7 +289,7 @@ final class RollView extends View {
         // Back-to-front painter order prevents co-planar faces from flickering.
         bars.sort((a,b)->Double.compare(b.depth,a.depth));
         // Piano keyboard is a separate foreground plane, not at the same z-depth as note bars.
-        draw3dKeyboard(c,w,h,orbit,elevation,scale,cx,cy,worldWidth,spanWorld);
+        draw3dKeyboard(c,w,h,orbit,elevation,scale,cx,cy,spanWorld);
         for(Bar b:bars)drawPrism(c,b,orbit,elevation,scale,cx,cy);
     }
     private static int colorDistance(int a,int b){
@@ -298,10 +298,11 @@ final class RollView extends View {
              +Math.abs((a&255)-(b&255));
     }
     private void draw3dKeyboard(Canvas c,int w,int h,double orbit,double elevation,double scale,
-                                double cx,double cy,double step,double worldWidth){
+                                double cx,double cy,double worldWidth){
         // White and black piano keys drawn with distinct heights and depth. No z-fighting.
         for(int k=low;k<=high;k++)if(!black(k)){
-            double x0=(k-low)*step-worldWidth*.5,x1=x0+step;
+            double x0=worldWidth*(left[k]/(double)w-.5);
+            double x1=worldWidth*(right[k]/(double)w-.5);
             int color=pressed[k]>=0?pressed[k]:0xfff3f4f6;
             polygon(c,orbit,elevation,scale,cx,cy,
                 new double[][]{{x0,-.04,.01},{x1,-.04,.01},{x1,-.04,.36},{x0,-.04,.36}},color);
@@ -309,7 +310,8 @@ final class RollView extends View {
                 new double[][]{{x0,-.04,.36},{x1,-.04,.36},{x1,-.15,.36},{x0,-.15,.36}},0xffb0b6c0);
         }
         for(int k=low;k<=high;k++)if(black(k)){
-            double x0=(k-low)*step-worldWidth*.5,x1=x0+step*.60;
+            double x0=worldWidth*(left[k]/(double)w-.5);
+            double x1=worldWidth*(right[k]/(double)w-.5);
             int color=pressed[k]>=0?pressed[k]:0xff171b22;
             polygon(c,orbit,elevation,scale,cx,cy,
                 new double[][]{{x0,.01,.10},{x1,.01,.10},{x1,.01,.33},{x0,.01,.33}},color);
